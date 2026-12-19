@@ -3,6 +3,10 @@
 # req's
 ``pip install opencv-python-headless transformers pillow numpy tqdm``
 
+## Find clips woth flow
+1. The Scanner Script (find_flow_clips.py)
+
+Save this script to your project folder and run it with python find_flow_clips.py --input_dir /path/to/your/videos.
 ## Batch Render
 
 1. The Batch Render Script (render_shorts.py)
