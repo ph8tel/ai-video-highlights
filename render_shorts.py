@@ -1,7 +1,66 @@
+#!/usr/bin/env python3
+"""Render vertical 9:16 YouTube Shorts with a countdown timer and 1s/word reset hook."""
+
+from __future__ import annotations
+
 import argparse
+from enum import Enum
 import json
-import subprocess
 from pathlib import Path
+import random
+import subprocess
+
+
+class ResetPhrase(str, Enum):
+    STOP_SCROLL = "Stop scrolling reset your eyes"
+    FORWARD_MOTION = "forward motion mental reset"
+    HORIZON_BREATH = "Breathe watch the horizon"
+    OPTICAL_RESET = "Optical flow mental reset"
+    UNCLENCH = "Unclench your jaw just ride"
+
+
+def _escape_drawtext(value: str) -> str:
+    """Escape characters that have special meaning inside FFmpeg drawtext options."""
+    return (
+        value.replace("\\", "\\\\")
+        .replace(":", "\\:")
+        .replace("'", "\\'")
+        .replace(",", "\\,")
+        .replace("%", "\\%")
+    )
+
+
+def build_word_sequence_filters(
+    phrase: str,
+    font_path: str,
+    seconds_per_word: float = 1.0,
+    y_expr: str = "h*0.34",
+    fontsize: int = 72,
+) -> list[str]:
+    """Split a phrase on spaces and return one drawtext filter per word (1s default)."""
+    words = [w for w in phrase.split() if w]
+    safe_font = _escape_drawtext(font_path)
+    filters: list[str] = []
+
+    for i, word in enumerate(words):
+        t0 = round(i * seconds_per_word, 3)
+        t1 = round((i + 1) * seconds_per_word, 3)
+        safe_word = _escape_drawtext(word)
+
+        filters.append(
+            f"drawtext=fontfile='{safe_font}':"
+            f"text='{safe_word}':"
+            f"fontcolor=white:"
+            f"fontsize={fontsize}:"
+            f"x=(w-tw)/2:"
+            f"y={y_expr}:"
+            f"shadowcolor=black@0.8:"
+            f"shadowx=3:"
+            f"shadowy=3:"
+            f"enable='between(t,{t0},{t1})'"
+        )
+
+    return filters
 
 
 def build_ffmpeg_command(
@@ -10,22 +69,24 @@ def build_ffmpeg_command(
     start: float,
     end: float,
     font_path: str,
+    phrase: str = "",
+    seconds_per_word: float = 1.0,
     use_vaapi: bool = False,
+    vaapi_device: str = "/dev/dri/renderD128",
 ) -> list[str]:
     duration = round(end - start, 3)
+    safe_font = _escape_drawtext(font_path)
 
-    # 1. Center-crop any aspect ratio (e.g., 16:9 4K) to a clean 9:16 vertical slice,
-    #    then scale to standard YouTube Shorts resolution (1080x1920).
+    # 1. Center-crop to 9:16 and scale to 1080x1920
     crop_and_scale = "crop=ih*(9/16):ih:(iw-ow)/2:0,scale=1080:1920:flags=lanczos"
 
-    # 2. Minimalist countdown timer in the top-right corner (MM:SS format).
-    #    Calculates remaining seconds = duration - t, formats cleanly with drawtext.
+    # 2. Countdown timer (top-right)
+    # Calculates remaining seconds = duration - t, formatted as MM:SS.
     mins_expr = f"%{{eif\\:floor(({duration}-t)/60)\\:d\\:2}}"
     secs_expr = f"%{{eif\\:mod(ceil({duration}-t)\\,60)\\:d\\:2}}"
     timer_text = f"{mins_expr}\\:{secs_expr}"
-
-    drawtext = (
-        f"drawtext=fontfile='{font_path}':"
+    timer_drawtext = (
+        f"drawtext=fontfile='{safe_font}':"
         f"text='{timer_text}':"
         f"fontcolor=white@0.85:"
         f"fontsize=44:"
@@ -36,16 +97,22 @@ def build_ffmpeg_command(
         f"shadowy=2"
     )
 
-    vf_chain = f"{crop_and_scale},{drawtext}"
+    # 3. Optional 1-word-per-second hook above the horizon line
+    word_filters: list[str] = []
+    if phrase.strip():
+        word_filters = build_word_sequence_filters(
+            phrase=phrase,
+            font_path=font_path,
+            seconds_per_word=seconds_per_word,
+            y_expr="h*0.34",
+            fontsize=72,
+        )
 
-    # Fast input seeking (-ss before -i) jumps directly to the keyframe near `start`
-    cmd = [
+    vf_chain = ",".join([crop_and_scale, timer_drawtext, *word_filters])
+
+    cmd: list[str] = [
         "ffmpeg",
         "-y",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-stats",
         "-ss",
         str(start),
         "-t",
@@ -55,21 +122,19 @@ def build_ffmpeg_command(
     ]
 
     if use_vaapi:
-        # Optional hardware-accelerated H.264 encoding for AMD GPUs on Ubuntu
         cmd.extend(
             [
                 "-vaapi_device",
-                "/dev/dri/renderD128",
+                vaapi_device,
                 "-vf",
                 f"{vf_chain},format=nv12,hwupload",
                 "-c:v",
                 "h264_vaapi",
                 "-qp",
-                "20",
+                "22",
             ]
         )
     else:
-        # High-quality CPU x264 encoding (best visual quality for fine foliage/trails)
         cmd.extend(
             [
                 "-vf",
@@ -79,31 +144,40 @@ def build_ffmpeg_command(
                 "-preset",
                 "medium",
                 "-crf",
-                "18",
-                "-pix_fmt",
-                "yuv420p",
+                "20",
             ]
         )
 
-    # Preserve crisp 3" titanium exhaust audio at high bitrate
     cmd.extend(
         [
             "-c:a",
             "aac",
             "-b:a",
-            "256k",
+            "128k",
             "-movflags",
             "+faststart",
             str(output_file),
         ]
     )
-
     return cmd
 
 
-def main():
+def select_phrase(
+    mode: str,
+    clip_index: int,
+    rng: random.Random,
+) -> str:
+    phrases = [p.value for p in ResetPhrase]
+    if mode == "none" or not phrases:
+        return ""
+    if mode == "random":
+        return rng.choice(phrases)
+    return phrases[(clip_index - 1) % len(phrases)]
+
+
+def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Batch render 9:16 YouTube Shorts with a countdown timer from JSON."
+        description="Render vertical Shorts from suggested_clips.json"
     )
     parser.add_argument(
         "--input_json",
@@ -128,6 +202,30 @@ def main():
         action="store_true",
         help="Use AMD VAAPI hardware encoding (/dev/dri/renderD128) for faster exports",
     )
+    parser.add_argument(
+        "--vaapi_device",
+        type=str,
+        default="/dev/dri/renderD128",
+        help="VAAPI render node path",
+    )
+    parser.add_argument(
+        "--phrase_mode",
+        choices=("cycle", "random", "none"),
+        default="cycle",
+        help="How to pick the opening 1-word-per-second reset phrase",
+    )
+    parser.add_argument(
+        "--word_seconds",
+        type=float,
+        default=1.0,
+        help="Duration in seconds each word stays on screen",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=None,
+        help="Optional RNG seed when --phrase_mode random is used",
+    )
     args = parser.parse_args()
 
     json_path = Path(args.input_json)
@@ -146,7 +244,9 @@ def main():
     total_clips = sum(len(entry.get("clips", [])) for entry in entries)
     print(f"Found {total_clips} clips across {len(entries)} source videos.\n")
 
+    rng = random.Random(args.seed)
     rendered_count = 0
+
     for entry in entries:
         src_path = Path(entry["file"])
         if not src_path.exists():
@@ -161,10 +261,12 @@ def main():
 
             out_name = f"{src_path.stem}_short_{idx:02d}_{int(start)}s.mp4"
             out_path = out_dir / out_name
-
             rendered_count += 1
+
+            phrase = select_phrase(args.phrase_mode, rendered_count, rng)
             print(
-                f"[{rendered_count}/{total_clips}] Rendering {out_name} ({start}s -> {end}s)..."
+                f"[{rendered_count}/{total_clips}] Rendering {out_name} "
+                f"({start}s -> {end}s) | hook={phrase!r}"
             )
 
             cmd = build_ffmpeg_command(
@@ -173,9 +275,11 @@ def main():
                 start=start,
                 end=end,
                 font_path=str(font_path),
+                phrase=phrase,
+                seconds_per_word=args.word_seconds,
                 use_vaapi=args.vaapi,
+                vaapi_device=args.vaapi_device,
             )
-
             result = subprocess.run(cmd)
             if result.returncode != 0:
                 print(f"Error rendering {out_name}")
