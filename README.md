@@ -1,7 +1,7 @@
 # ai-video-highlights
 
 # req's
-``pip install opencv-python-headless transformers pillow numpy tqdm``
+``pip install opencv-python-headless transformers pillow numpy tqdm sentencepiece protobuf``
 
 ## Find clips woth flow
 1. The Scanner Script (find_flow_clips.py)
