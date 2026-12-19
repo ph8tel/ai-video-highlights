@@ -3,6 +3,11 @@
 # req's
 ``pip install opencv-python-headless transformers pillow numpy tqdm``
 
+## Batch Render
+
+1. The Batch Render Script (render_shorts.py)
+
+Save this file in your project folder and run it with python render_shorts.py --input_json approved_clips.json --output_dir ./rendered_shorts.
 
 ## Key Performance & Tuning Notes
 
