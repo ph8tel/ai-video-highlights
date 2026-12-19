@@ -14,7 +14,19 @@ Save this script to your project folder and run it with python find_flow_clips.p
 
 Save this file in your project folder and run it with python render_shorts.py --input_json approved_clips.json --output_dir ./rendered_shorts.
 
-
+## Run it
+```python find_flow_clips.py \
+  --input_dir /path/to/your/videos \
+  --output_json suggested_clips.json \
+  --duration 45 \
+  --sample_fps 1.0 \
+  --min_score 0.25 \
+  --top_k 5 \
+&& python render_shorts.py \
+  --input_json suggested_clips.json \
+  --output_dir ./rendered_shorts \
+  --vaapi
+  ```
 ## Why these settings
 • Monospace Font (DejaVuSansMono.ttf): Using a fixed-width monospace font (pre-installed on Ubuntu 24.04) prevents the countdown digits from jittering horizontally as numbers change from 1 to 0.
 
